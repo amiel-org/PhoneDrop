@@ -57,6 +57,10 @@ class UpdateSettingsRequest(BaseModel):
     auto_copy_image: Optional[bool] = None
 
 
+class BatchItemsRequest(BaseModel):
+    item_ids: list[str]
+
+
 class ServerState:
     """Shared mutable server state bridged between FastAPI, WebSockets, and Desktop UI."""
 
@@ -471,6 +475,53 @@ def create_app(state: ServerState) -> FastAPI:
         await anyio.to_thread.run_sync(clipboard_win.open_in_explorer, state.storage.save_dir, False)
         return {"ok": True}
 
+    @app.post("/api/desktop/items/batch-copy")
+    async def desktop_batch_copy_items(
+        body: BatchItemsRequest,
+        request: Request,
+        s: Optional[str] = Query(default=None),
+    ) -> dict[str, Any]:
+        _verify_desktop(request, state, s)
+        if not body.item_ids:
+            raise HTTPException(status_code=400, detail="No items selected")
+        file_paths: list[str] = []
+        texts: list[str] = []
+        for item_id in body.item_ids:
+            item = state.storage.get_item(item_id)
+            if not item:
+                continue
+            if item.kind == "text":
+                if item.text_preview:
+                    texts.append(item.text_preview)
+            elif item.saved_path and Path(item.saved_path).exists():
+                file_paths.append(item.saved_path)
+        if file_paths:
+            await anyio.to_thread.run_sync(clipboard_win.copy_files_to_clipboard, file_paths)
+            return {"ok": True, "mode": "files", "count": len(file_paths)}
+        if texts:
+            await anyio.to_thread.run_sync(clipboard_win.copy_text_to_clipboard, "\n\n".join(texts))
+            return {"ok": True, "mode": "text", "count": len(texts)}
+        raise HTTPException(status_code=404, detail="Selected files not found")
+
+    @app.post("/api/desktop/items/batch-delete")
+    async def desktop_batch_delete_items(
+        body: BatchItemsRequest,
+        request: Request,
+        delete_file: bool = Query(default=False),
+        s: Optional[str] = Query(default=None),
+    ) -> dict[str, Any]:
+        _verify_desktop(request, state, s)
+        if not body.item_ids:
+            return {"ok": True, "deleted": 0, "ids": []}
+        removed_ids: list[str] = []
+        for item_id in body.item_ids:
+            ok = await anyio.to_thread.run_sync(state.storage.delete_item, item_id, delete_file)
+            if ok:
+                removed_ids.append(item_id)
+        if removed_ids:
+            await state.broadcast({"type": "items_deleted", "ids": removed_ids})
+        return {"ok": True, "deleted": len(removed_ids), "ids": removed_ids}
+
     @app.post("/api/desktop/items/{item_id}/copy")
     async def desktop_copy_item(
         item_id: str,
@@ -553,13 +604,20 @@ def create_app(state: ServerState) -> FastAPI:
         file_path = Path(item.saved_path)
         if not file_path.exists():
             raise HTTPException(status_code=404, detail="File missing on disk")
+        cache_headers = {"Cache-Control": "private, max-age=3600"}
         if item.kind == "image" and file_path.suffix.lower() in BROWSER_UNSUPPORTED_IMAGE_EXTS:
+            cache_path = state.storage.thumbs_dir / f"{item.id}.preview.jpg"
             try:
+                if cache_path.exists() and cache_path.stat().st_mtime >= file_path.stat().st_mtime:
+                    return FileResponse(cache_path, media_type="image/jpeg", headers=cache_headers)
                 jpeg_bytes = await anyio.to_thread.run_sync(render_preview_jpeg, file_path)
+                tmp_cache = state.storage.thumbs_dir / f"{item.id}.preview.{secrets.token_hex(4)}.tmp"
+                tmp_cache.write_bytes(jpeg_bytes)
+                tmp_cache.replace(cache_path)
             except Exception as err:
                 raise HTTPException(status_code=500, detail=f"Preview transcode failed: {err}")
-            return Response(content=jpeg_bytes, media_type="image/jpeg")
-        return FileResponse(file_path, media_type=item.mime_type)
+            return Response(content=jpeg_bytes, media_type="image/jpeg", headers=cache_headers)
+        return FileResponse(file_path, media_type=item.mime_type, headers=cache_headers)
 
     @app.get("/media/file/{item_id}", response_model=None)
     async def media_file(

@@ -438,6 +438,7 @@ class StorageManager:
             return False
         if removed.thumb_filename:
             (self.thumbs_dir / removed.thumb_filename).unlink(missing_ok=True)
+        (self.thumbs_dir / f"{removed.id}.preview.jpg").unlink(missing_ok=True)
         if remove_file and removed.saved_path:
             Path(removed.saved_path).unlink(missing_ok=True)
         return True
@@ -471,6 +472,7 @@ class StorageManager:
                 for old in stale:
                     if old.thumb_filename:
                         (self.thumbs_dir / old.thumb_filename).unlink(missing_ok=True)
+                    (self.thumbs_dir / f"{old.id}.preview.jpg").unlink(missing_ok=True)
             self._save_history_locked()
 
     def _resolve_staging_dir(self, upload_id: str) -> Path:

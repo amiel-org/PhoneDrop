@@ -3,7 +3,11 @@ const TOKEN = params.get("t") || "";
 
 const CHUNK_THRESHOLD = 8 * 1024 * 1024;
 const MAX_CONCURRENT_UPLOADS = 2;
+const MAX_TASK_CARDS = 40;
+const DIRECT_UPLOAD_TIMEOUT_MS = 60000;
+const CHUNK_UPLOAD_TIMEOUT_MS = 45000;
 let CHUNK_SIZE = 4 * 1024 * 1024;
+const taskCards = [];
 
 const el = {
   connStatus: document.getElementById("connStatus"),
@@ -116,7 +120,11 @@ function createTaskCard(name, sizeText, file = null) {
   const right = statusRow.children[1];
   const btnsWrap = main.querySelector(".task-btns");
 
-  return {
+  let isDone = false;
+  const cardApi = {
+    isCompleted() {
+      return isDone;
+    },
     setAction(label, cls, handler) {
       btnsWrap.innerHTML = "";
       if (!label) return;
@@ -143,12 +151,14 @@ function createTaskCard(name, sizeText, file = null) {
       right.textContent = `${clamped}%`;
     },
     setSuccess(msg) {
+      isDone = true;
       fill.classList.remove("error");
       fill.style.width = "100%";
       statusRow.className = "task-status ok";
       left.textContent = msg;
       right.textContent = "100%";
       btnsWrap.innerHTML = "";
+      pruneOldTaskCards();
     },
     setError(msg) {
       fill.classList.add("error");
@@ -161,8 +171,32 @@ function createTaskCard(name, sizeText, file = null) {
         thumbUrl = null;
       }
     },
+    destroy() {
+      this.cleanup();
+      card.remove();
+    },
   };
+  taskCards.unshift(cardApi);
+  return cardApi;
 }
+
+function pruneOldTaskCards() {
+  while (taskCards.length > MAX_TASK_CARDS) {
+    let idx = taskCards.length - 1;
+    while (idx >= 0 && !taskCards[idx].isCompleted()) {
+      idx--;
+    }
+    if (idx < 0) break;
+    const [removed] = taskCards.splice(idx, 1);
+    removed.destroy();
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  for (const card of taskCards) {
+    card.cleanup();
+  }
+});
 
 class CancelledError extends Error {
   constructor() {
@@ -171,7 +205,7 @@ class CancelledError extends Error {
   }
 }
 
-function postFormDataXhr(url, formData, onProgress, task) {
+function postFormDataXhr(url, formData, onProgress, task, timeoutMs = CHUNK_UPLOAD_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     if (task && task.cancelled) {
       reject(new CancelledError());
@@ -180,6 +214,7 @@ function postFormDataXhr(url, formData, onProgress, task) {
     const xhr = new XMLHttpRequest();
     if (task) task.activeXhr = xhr;
     xhr.open("POST", url);
+    xhr.timeout = timeoutMs;
     xhr.setRequestHeader("X-PhoneDrop-Token", TOKEN);
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable && onProgress) {
@@ -244,7 +279,8 @@ async function uploadDirect(task) {
       const speed = formatBytes(loaded / elapsed) + "/s";
       ui.setProgress((loaded / total) * 100, `直传中 · ${speed}`);
     },
-    task
+    task,
+    DIRECT_UPLOAD_TIMEOUT_MS
   );
 }
 
@@ -296,7 +332,8 @@ async function uploadChunked(task) {
             const speed = formatBytes(totalLoaded / elapsed) + "/s";
             ui.setProgress((totalLoaded / file.size) * 98, `分片上传 (${idx + 1}/${totalChunks}) · ${speed}`);
           },
-          task
+          task,
+          CHUNK_UPLOAD_TIMEOUT_MS
         );
         ok = true;
         break;

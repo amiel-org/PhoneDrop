@@ -194,7 +194,9 @@ def test_server_auth_isolation_heic_preview_progress_and_auto_copy(tmp_path: Pat
     )
     shown = {"called": False}
     copied_images: list[str] = []
+    copied_file_batches: list[list[str]] = []
     monkeypatch.setattr(clipboard_win, "copy_image_to_clipboard", lambda path: copied_images.append(str(path)))
+    monkeypatch.setattr(clipboard_win, "copy_files_to_clipboard", lambda paths: copied_file_batches.append([str(p) for p in paths]))
 
     state = ServerState(
         config=cfg,
@@ -335,8 +337,30 @@ def test_server_auth_isolation_heic_preview_progress_and_auto_copy(tmp_path: Pat
     prev_resp = client.get(f"/media/preview/{heic_id}?s=desktop-secret-xyz")
     assert prev_resp.status_code == 200
     assert prev_resp.headers["content-type"].startswith("image/jpeg")
+    assert "max-age=3600" in prev_resp.headers.get("cache-control", "")
+    cache_file = tmp_path / "thumbs" / f"{heic_id}.preview.jpg"
+    assert cache_file.exists()
     with Image.open(io.BytesIO(prev_resp.content)) as decoded_prev:
         assert decoded_prev.size == (80, 60)
+    # Second request hits cached preview JPEG
+    prev_resp2 = client.get(f"/media/preview/{heic_id}?s=desktop-secret-xyz")
+    assert prev_resp2.status_code == 200 and prev_resp2.content == cache_file.read_bytes()
+
+    # Batch copy & batch delete
+    batch_cp = client.post(
+        "/api/desktop/items/batch-copy?s=desktop-secret-xyz",
+        json={"item_ids": [item_id, heic_id]},
+    )
+    assert batch_cp.status_code == 200
+    assert batch_cp.json()["mode"] == "files" and batch_cp.json()["count"] == 2
+    assert len(copied_file_batches) == 1 and len(copied_file_batches[0]) == 2
+
+    batch_del = client.post(
+        "/api/desktop/items/batch-delete?s=desktop-secret-xyz",
+        json={"item_ids": [heic_id]},
+    )
+    assert batch_del.status_code == 200 and batch_del.json()["deleted"] == 1
+    assert not cache_file.exists()
 
     # Chunk abort test
     abort_init = client.post(

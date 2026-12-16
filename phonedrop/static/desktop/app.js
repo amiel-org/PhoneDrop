@@ -9,6 +9,7 @@ const SVG_ICONS = {
   moon: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
   file: `<svg class="file-fallback-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
   close: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+  check: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`,
 };
 
 const state = {
@@ -17,6 +18,8 @@ const state = {
   query: "",
   modalItem: null,
   activeTransfers: new Map(),
+  batchMode: false,
+  selectedIds: new Set(),
 };
 
 const el = {
@@ -40,6 +43,14 @@ const el = {
   filterTabs: document.getElementById("filterTabs"),
   searchInput: document.getElementById("searchInput"),
   countBadge: document.getElementById("countBadge"),
+  batchModeBtn: document.getElementById("batchModeBtn"),
+  batchBar: document.getElementById("batchBar"),
+  batchCountLabel: document.getElementById("batchCountLabel"),
+  batchSelectAllBtn: document.getElementById("batchSelectAllBtn"),
+  batchClearSelBtn: document.getElementById("batchClearSelBtn"),
+  batchCopyBtn: document.getElementById("batchCopyBtn"),
+  batchDeleteBtn: document.getElementById("batchDeleteBtn"),
+  batchExitBtn: document.getElementById("batchExitBtn"),
   liveTransfers: document.getElementById("liveTransfers"),
   emptyState: document.getElementById("emptyState"),
   feedGrid: document.getElementById("feedGrid"),
@@ -234,20 +245,61 @@ function getFilteredItems() {
   });
 }
 
+function updateBatchBar() {
+  el.batchBar.classList.toggle("hidden", !state.batchMode);
+  el.batchModeBtn.textContent = state.batchMode ? "退出批量" : "批量管理";
+  const count = state.selectedIds.size;
+  el.batchCountLabel.textContent = `已选 ${count} 项`;
+  el.batchCopyBtn.disabled = count === 0;
+  el.batchDeleteBtn.disabled = count === 0;
+}
+
+function setBatchMode(enabled) {
+  state.batchMode = enabled;
+  if (!enabled) {
+    state.selectedIds.clear();
+  }
+  updateBatchBar();
+  renderFeed();
+}
+
+function toggleSelectItem(itemId) {
+  if (state.selectedIds.has(itemId)) {
+    state.selectedIds.delete(itemId);
+  } else {
+    state.selectedIds.add(itemId);
+  }
+  updateBatchBar();
+  renderFeed();
+}
+
 function buildItemCard(item, flashId) {
+  const isSelected = state.selectedIds.has(item.id);
   const card = document.createElement("article");
-  card.className = "item-card" + (item.id === flashId ? " flash" : "");
+  card.className =
+    "item-card" +
+    (item.id === flashId ? " flash" : "") +
+    (state.batchMode ? " selectable" : "") +
+    (isSelected ? " selected" : "");
+
+  if (state.batchMode) {
+    const check = document.createElement("div");
+    check.className = "card-select-check";
+    if (isSelected) check.innerHTML = SVG_ICONS.check;
+    card.appendChild(check);
+    card.addEventListener("click", () => toggleSelectItem(item.id));
+  }
 
   if (item.kind === "text") {
     const box = document.createElement("div");
     box.className = "text-preview-box";
     box.textContent = item.text_preview || "";
-    box.addEventListener("click", () => openModal(item));
+    if (!state.batchMode) box.addEventListener("click", () => openModal(item));
     card.appendChild(box);
   } else {
     const wrap = document.createElement("div");
     wrap.className = "thumb-wrap";
-    wrap.addEventListener("click", () => openModal(item));
+    if (!state.batchMode) wrap.addEventListener("click", () => openModal(item));
     if (item.thumb_filename) {
       const img = document.createElement("img");
       img.loading = "lazy";
@@ -315,7 +367,9 @@ function buildItemCard(item, flashId) {
   delBtn.addEventListener("click", () => removeItem(item.id));
   actions.appendChild(delBtn);
 
-  body.appendChild(actions);
+  if (!state.batchMode) {
+    body.appendChild(actions);
+  }
   card.appendChild(body);
   return card;
 }
@@ -522,9 +576,20 @@ function connectWs() {
       }
     } else if (msg.type === "item_deleted") {
       state.items = state.items.filter((x) => x.id !== msg.id);
+      state.selectedIds.delete(msg.id);
       if (state.modalItem && state.modalItem.id === msg.id) {
         closeModal();
       }
+      updateBatchBar();
+      renderFeed();
+    } else if (msg.type === "items_deleted" && Array.isArray(msg.ids)) {
+      const removedSet = new Set(msg.ids);
+      state.items = state.items.filter((x) => !removedSet.has(x.id));
+      for (const id of removedSet) state.selectedIds.delete(id);
+      if (state.modalItem && removedSet.has(state.modalItem.id)) {
+        closeModal();
+      }
+      updateBatchBar();
       renderFeed();
     } else if (msg.type === "network_changed" || msg.type === "token_rotated") {
       renderNetwork(msg);
@@ -672,6 +737,67 @@ document.addEventListener("keydown", (e) => {
       e.preventDefault();
       copyItem(state.modalItem, "auto");
     }
+  }
+});
+
+el.batchModeBtn.addEventListener("click", () => {
+  setBatchMode(!state.batchMode);
+});
+
+el.batchExitBtn.addEventListener("click", () => {
+  setBatchMode(false);
+});
+
+el.batchSelectAllBtn.addEventListener("click", () => {
+  for (const item of getFilteredItems()) {
+    state.selectedIds.add(item.id);
+  }
+  updateBatchBar();
+  renderFeed();
+});
+
+el.batchClearSelBtn.addEventListener("click", () => {
+  state.selectedIds.clear();
+  updateBatchBar();
+  renderFeed();
+});
+
+el.batchCopyBtn.addEventListener("click", async () => {
+  const ids = Array.from(state.selectedIds);
+  if (ids.length === 0) return;
+  try {
+    const res = await api("/api/desktop/items/batch-copy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item_ids: ids }),
+    });
+    if (res.mode === "files") {
+      showToast(`已复制 ${res.count} 个文件到剪贴板，可直接 Ctrl+V 粘贴发送`);
+    } else {
+      showToast(`已复制 ${res.count} 条文字到剪贴板`);
+    }
+  } catch (err) {
+    showToast(`批量复制失败：${err.message}`);
+  }
+});
+
+el.batchDeleteBtn.addEventListener("click", async () => {
+  const ids = Array.from(state.selectedIds);
+  if (ids.length === 0) return;
+  try {
+    const res = await api("/api/desktop/items/batch-delete?delete_file=false", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item_ids: ids }),
+    });
+    const removedSet = new Set(res.ids || ids);
+    state.items = state.items.filter((x) => !removedSet.has(x.id));
+    state.selectedIds.clear();
+    updateBatchBar();
+    renderFeed();
+    showToast(`已从列表移除 ${res.deleted || 0} 项（硬盘原文件已保留）`);
+  } catch (err) {
+    showToast(`批量移除失败：${err.message}`);
   }
 });
 

@@ -90,9 +90,21 @@
             <input type="search" id="searchInput" class="search-input" placeholder="搜索文件名或文本..." />
           </div>
           <span class="count-badge" id="countBadge">0 项</span>
+          <button class="btn-secondary btn-sm" id="batchModeBtn" title="多选批量复制或移除">批量管理</button>
           <button class="icon-btn" id="themeToggleBtn" title="切换浅色/深色主题" aria-label="切换浅色或深色主题"></button>
         </div>
       </header>
+
+      <div class="batch-bar hidden" id="batchBar">
+        <span class="batch-count" id="batchCountLabel">已选 0 项</span>
+        <div class="batch-actions">
+          <button class="btn-secondary btn-sm" id="batchSelectAllBtn">全选当前</button>
+          <button class="btn-secondary btn-sm" id="batchClearSelBtn">取消全选</button>
+          <button class="btn-primary btn-sm" id="batchCopyBtn" disabled>批量复制文件</button>
+          <button class="btn-danger-outline btn-sm" id="batchDeleteBtn" disabled>批量移出列表</button>
+          <button class="btn-ghost btn-sm" id="batchExitBtn">完成</button>
+        </div>
+      </div>
 
       <div class="feed-scroll" id="feedContainer">
         <div class="live-transfers hidden" id="liveTransfers"></div>

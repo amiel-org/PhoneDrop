@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PhoneDrop · 手机拍传桌面助手</title>
+  <link rel="stylesheet" href="/static/desktop/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">PD</div>
+        <div>
+          <h1>PhoneDrop</h1>
+          <p class="sub" id="pcNameLabel">局域网无损快传</p>
+        </div>
+        <span class="status-pill" id="wsBadge">连接中</span>
+      </div>
+
+      <section class="panel qr-panel">
+        <div class="panel-head">
+          <span>手机扫码连接</span>
+          <button class="btn-ghost btn-sm" id="rotateTokenBtn" title="使旧二维码失效">重置口令</button>
+        </div>
+        <div class="qr-box" id="qrBox">
+          <div class="qr-empty">正在检测局域网网卡...</div>
+        </div>
+        <div class="url-row">
+          <input type="text" id="qrUrlInput" readonly value="" />
+          <button class="btn-secondary btn-sm" id="copyUrlBtn">复制</button>
+        </div>
+        <p class="hint">
+          请用手机<strong>系统相机或浏览器</strong>扫码（勿用微信扫一扫）。<br />
+          若公司网线跨网段连不上，可让电脑连公司 Wi-Fi 后点下方刷新网卡。
+        </p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>选择局域网网卡</span>
+          <button class="btn-ghost btn-sm" id="refreshNicBtn">刷新网卡</button>
+        </div>
+        <select id="nicSelect" class="select-input"></select>
+        <div class="nic-meta" id="nicMeta"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>素材保存目录（按日期归档）</span>
+        </div>
+        <div class="path-box" id="saveDirLabel">-</div>
+        <div class="btn-row">
+          <button class="btn-secondary" id="pickFolderBtn">更换目录</button>
+          <button class="btn-primary" id="openDirBtn">打开文件夹</button>
+        </div>
+        <label class="toggle-row">
+          <input type="checkbox" id="autoCopyTextChk" checked />
+          <span>收到手机文字自动写入电脑剪贴板</span>
+        </label>
+      </section>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="tabs" id="filterTabs">
+          <button class="tab active" data-filter="all">全部</button>
+          <button class="tab" data-filter="image">照片</button>
+          <button class="tab" data-filter="video">视频</button>
+          <button class="tab" data-filter="text">文字</button>
+        </div>
+        <div class="topbar-right">
+          <input type="search" id="searchInput" class="search-input" placeholder="搜索文件名或文本..." />
+          <span class="count-badge" id="countBadge">0 项</span>
+        </div>
+      </header>
+
+      <div class="feed-scroll" id="feedContainer">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">📷</div>
+          <h2>等待手机传图或拍照</h2>
+          <p>手机扫码后点“拍照直传”或批量选照片/视频，素材会无损落盘并实时出现在这里。</p>
+        </div>
+        <div class="feed-grid" id="feedGrid"></div>
+      </div>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="previewModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span id="modalTitle">预览</span>
+        <div class="modal-actions">
+          <button class="btn-primary btn-sm" id="modalCopyBtn">复制</button>
+          <button class="btn-secondary btn-sm" id="modalLocateBtn">打开位置</button>
+          <button class="btn-ghost btn-sm" id="modalCloseBtn">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="/static/desktop/app.js"></script>
+</body>
+</html>

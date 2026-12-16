@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>PhoneDrop · 拍传电脑</title>
+  <link rel="stylesheet" href="/static/mobile/style.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="logo">PD</div>
+      <div class="header-text">
+        <h1>PhoneDrop 随手拍传</h1>
+        <p id="connStatus">正在连接电脑...</p>
+      </div>
+    </header>
+
+    <div class="wechat-banner hidden" id="wechatBanner">
+      <strong>提示：</strong>检测到您正在微信内置浏览器中打开，微信会拦截相机调用或大视频上传。请点击右上角 <strong>···</strong> 选择 <strong>「在浏览器中打开」</strong>。
+    </div>
+
+    <section class="action-grid">
+      <label for="cameraInput" class="hero-btn camera-btn">
+        <span class="hero-icon">📷</span>
+        <span class="hero-title">直接拍照传电脑</span>
+        <span class="hero-desc">拍完点确认，原图秒进电脑</span>
+      </label>
+      <input id="cameraInput" type="file" accept="image/*" capture="environment" class="sr-only" />
+
+      <label for="galleryInput" class="hero-btn gallery-btn">
+        <span class="hero-icon">🖼️</span>
+        <span class="hero-title">选照片 / 视频批量传</span>
+        <span class="hero-desc">原画不压缩，大视频自动分片</span>
+      </label>
+      <input id="galleryInput" type="file" accept="image/*,video/*" multiple class="sr-only" />
+    </section>
+
+    <div class="sub-action-row">
+      <label for="anyFileInput" class="text-link-btn">📄 发送其他文档 / 任意格式文件</label>
+      <input id="anyFileInput" type="file" multiple class="sr-only" />
+    </div>
+
+    <section class="card text-card">
+      <div class="card-title">发文字 / 链接到电脑剪贴板</div>
+      <textarea id="textInput" rows="2" placeholder="输入或粘贴文字、网址，电脑可直接 Ctrl+V..."></textarea>
+      <button id="sendTextBtn" class="send-text-btn" type="button">发送到电脑</button>
+    </section>
+
+    <section class="card queue-card">
+      <div class="queue-header">
+        <span>本次传输记录</span>
+        <span id="queueStats" class="queue-stats">只写模式 · 看不到电脑历史</span>
+      </div>
+      <div id="queueList" class="queue-list">
+        <div class="queue-empty">还没有上传任务，点上方按钮开始拍照或选图吧</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/mobile/app.js"></script>
+</body>
+</html>

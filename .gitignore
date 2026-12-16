@@ -1,0 +1,21 @@
+# Local runtime secrets, config, history, staging chunks, and thumbnails
+data/
+
+# Python bytecode, virtualenvs, and test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,8 +1,16 @@
+param(
+  [switch]$OneFile
+)
+
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+$modeFlag = if ($OneFile) { "--onefile" } else { "--onedir" }
+
 python -m PyInstaller `
   --noconfirm `
+  --clean `
+  $modeFlag `
   --windowed `
   --name "PhoneDrop" `
   --add-data "phonedrop\static;phonedrop\static" `
@@ -14,4 +22,8 @@ python -m PyInstaller `
   --hidden-import "uvicorn.lifespan.on" `
   run.py
 
-Write-Host "Build completed: $PSScriptRoot\dist\PhoneDrop\PhoneDrop.exe"
+if ($OneFile) {
+  Write-Host "Build completed: $PSScriptRoot\dist\PhoneDrop.exe"
+} else {
+  Write-Host "Build completed: $PSScriptRoot\dist\PhoneDrop\PhoneDrop.exe"
+}

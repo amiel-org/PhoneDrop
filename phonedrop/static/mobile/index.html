@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1120" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1f5f9" />
   <title>PhoneDrop · 拍传电脑</title>
   <link rel="stylesheet" href="/static/mobile/style.css" />
 </head>
@@ -23,14 +24,25 @@
 
     <section class="action-grid">
       <label for="cameraInput" class="hero-btn camera-btn">
-        <span class="hero-icon">📷</span>
+        <span class="hero-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+        </span>
         <span class="hero-title">直接拍照传电脑</span>
         <span class="hero-desc">拍完点确认，原图秒进电脑</span>
       </label>
       <input id="cameraInput" type="file" accept="image/*" capture="environment" class="sr-only" />
 
       <label for="galleryInput" class="hero-btn gallery-btn">
-        <span class="hero-icon">🖼️</span>
+        <span class="hero-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
+        </span>
         <span class="hero-title">选照片 / 视频批量传</span>
         <span class="hero-desc">原画不压缩，大视频自动分片</span>
       </label>
@@ -38,7 +50,15 @@
     </section>
 
     <div class="sub-action-row">
-      <label for="anyFileInput" class="text-link-btn">📄 发送其他文档 / 任意格式文件</label>
+      <label for="anyFileInput" class="text-link-btn">
+        <svg class="link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="12" y1="18" x2="12" y2="12" />
+          <line x1="9" y1="15" x2="15" y2="15" />
+        </svg>
+        <span>发送其他文档 / 任意格式文件</span>
+      </label>
       <input id="anyFileInput" type="file" multiple class="sr-only" />
     </div>
 

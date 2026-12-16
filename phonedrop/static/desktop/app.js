@@ -1,6 +1,16 @@
 const params = new URLSearchParams(window.location.search);
 const SECRET = params.get("s") || "";
 
+const THEME_STORAGE_KEY = "phonedrop_theme";
+const SIDEBAR_STORAGE_KEY = "phonedrop_sidebar_collapsed";
+
+const SVG_ICONS = {
+  sun: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`,
+  moon: `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  file: `<svg class="file-fallback-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+  close: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+};
+
 const state = {
   items: [],
   filter: "all",
@@ -10,6 +20,9 @@ const state = {
 };
 
 const el = {
+  appShell: document.getElementById("appShell"),
+  toggleSidebarBtn: document.getElementById("toggleSidebarBtn"),
+  themeToggleBtn: document.getElementById("themeToggleBtn"),
   pcNameLabel: document.getElementById("pcNameLabel"),
   wsBadge: document.getElementById("wsBadge"),
   qrBox: document.getElementById("qrBox"),
@@ -42,6 +55,58 @@ const el = {
   toast: document.getElementById("toast"),
 };
 
+function applyTheme(theme) {
+  const normalized = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", normalized);
+  if (el.themeToggleBtn) {
+    el.themeToggleBtn.innerHTML = normalized === "light" ? SVG_ICONS.moon : SVG_ICONS.sun;
+    el.themeToggleBtn.title = normalized === "light" ? "切换到深色主题" : "切换到浅色主题";
+  }
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, normalized);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(THEME_STORAGE_KEY);
+  } catch {
+    saved = null;
+  }
+  if (saved === "light" || saved === "dark") {
+    applyTheme(saved);
+  } else {
+    const prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+    applyTheme(prefersLight ? "light" : "dark");
+  }
+}
+
+function applySidebarCollapsed(collapsed) {
+  el.appShell.classList.toggle("sidebar-collapsed", collapsed);
+  if (el.toggleSidebarBtn) {
+    el.toggleSidebarBtn.classList.toggle("active", collapsed);
+    el.toggleSidebarBtn.title = collapsed ? "展开侧边栏（显示二维码与设置）" : "收起侧边栏（更大浏览空间）";
+  }
+  try {
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? "1" : "0");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function initSidebar() {
+  let collapsed = false;
+  try {
+    collapsed = localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    collapsed = false;
+  }
+  applySidebarCollapsed(collapsed);
+}
+
 let toastTimer = null;
 function showToast(msg) {
   el.toast.textContent = msg;
@@ -70,6 +135,26 @@ function formatBytes(bytes) {
     idx++;
   }
   return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+}
+
+function formatLocalDateKey(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatDateHeading(dateKey) {
+  if (!dateKey || dateKey === "older") return "更早";
+  const now = new Date();
+  const todayKey = formatLocalDateKey(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const yesterdayKey = formatLocalDateKey(yesterday);
+
+  if (dateKey === todayKey) return `今天 · ${dateKey}`;
+  if (dateKey === yesterdayKey) return `昨天 · ${dateKey}`;
+  return dateKey;
 }
 
 function renderNetwork(data) {
@@ -149,95 +234,134 @@ function getFilteredItems() {
   });
 }
 
+function buildItemCard(item, flashId) {
+  const card = document.createElement("article");
+  card.className = "item-card" + (item.id === flashId ? " flash" : "");
+
+  if (item.kind === "text") {
+    const box = document.createElement("div");
+    box.className = "text-preview-box";
+    box.textContent = item.text_preview || "";
+    box.addEventListener("click", () => openModal(item));
+    card.appendChild(box);
+  } else {
+    const wrap = document.createElement("div");
+    wrap.className = "thumb-wrap";
+    wrap.addEventListener("click", () => openModal(item));
+    if (item.thumb_filename) {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.src = `/media/thumb/${item.id}?s=${encodeURIComponent(SECRET)}`;
+      wrap.appendChild(img);
+    } else {
+      wrap.innerHTML = SVG_ICONS.file;
+    }
+    const tag = document.createElement("span");
+    tag.className = "kind-tag";
+    tag.textContent = item.kind === "image" ? "照片" : item.kind === "video" ? "视频" : "文件";
+    wrap.appendChild(tag);
+    card.appendChild(wrap);
+  }
+
+  const body = document.createElement("div");
+  body.className = "card-body";
+
+  const title = document.createElement("div");
+  title.className = "card-title";
+  title.title = item.filename;
+  title.textContent = item.filename;
+  body.appendChild(title);
+
+  const meta = document.createElement("div");
+  meta.className = "card-meta";
+  const dim = item.width && item.height ? `${item.width}×${item.height} · ` : "";
+  meta.textContent = `${dim}${formatBytes(item.size)}`;
+  const timeSpan = document.createElement("span");
+  timeSpan.textContent = (item.created_at || "").slice(11, 19);
+  meta.appendChild(timeSpan);
+  body.appendChild(meta);
+
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+
+  const primaryBtn = document.createElement("button");
+  primaryBtn.className = "btn-primary";
+  primaryBtn.textContent = item.kind === "image" ? "复制图片" : item.kind === "text" ? "复制文字" : "复制文件";
+  primaryBtn.addEventListener("click", () => copyItem(item, "auto"));
+  actions.appendChild(primaryBtn);
+
+  if (item.kind !== "text") {
+    if (item.kind === "image") {
+      const fileBtn = document.createElement("button");
+      fileBtn.className = "btn-secondary";
+      fileBtn.title = "作为文件复制（方便直接粘贴发文件）";
+      fileBtn.textContent = "文件";
+      fileBtn.addEventListener("click", () => copyItem(item, "file"));
+      actions.appendChild(fileBtn);
+    }
+    const locBtn = document.createElement("button");
+    locBtn.className = "btn-secondary";
+    locBtn.title = "在文件夹中定位";
+    locBtn.textContent = "位置";
+    locBtn.addEventListener("click", () => openLocation(item));
+    actions.appendChild(locBtn);
+  }
+
+  const delBtn = document.createElement("button");
+  delBtn.className = "btn-danger-ghost";
+  delBtn.title = "从列表移除（保留硬盘原文件）";
+  delBtn.setAttribute("aria-label", "从列表移除");
+  delBtn.innerHTML = SVG_ICONS.close;
+  delBtn.addEventListener("click", () => removeItem(item.id));
+  actions.appendChild(delBtn);
+
+  body.appendChild(actions);
+  card.appendChild(body);
+  return card;
+}
+
 function renderFeed(flashId = null) {
   const items = getFilteredItems();
   el.countBadge.textContent = `${items.length} 项`;
   el.emptyState.classList.toggle("hidden", items.length > 0);
   el.feedGrid.innerHTML = "";
 
+  if (items.length === 0) return;
+
+  const groups = new Map();
   for (const item of items) {
-    const card = document.createElement("article");
-    card.className = "item-card" + (item.id === flashId ? " flash" : "");
+    const rawDate = (item.created_at || "").slice(0, 10);
+    const key = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : "older";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
 
-    if (item.kind === "text") {
-      const box = document.createElement("div");
-      box.className = "text-preview-box";
-      box.textContent = item.text_preview || "";
-      box.addEventListener("click", () => openModal(item));
-      card.appendChild(box);
-    } else {
-      const wrap = document.createElement("div");
-      wrap.className = "thumb-wrap";
-      wrap.addEventListener("click", () => openModal(item));
-      if (item.thumb_filename) {
-        const img = document.createElement("img");
-        img.loading = "lazy";
-        img.src = `/media/thumb/${item.id}?s=${encodeURIComponent(SECRET)}`;
-        wrap.appendChild(img);
-      } else {
-        wrap.textContent = "📄";
-      }
-      const tag = document.createElement("span");
-      tag.className = "kind-tag";
-      tag.textContent = item.kind === "image" ? "照片" : item.kind === "video" ? "视频" : "文件";
-      wrap.appendChild(tag);
-      card.appendChild(wrap);
+  for (const [dateKey, groupItems] of groups.entries()) {
+    const section = document.createElement("section");
+    section.className = "date-group";
+
+    const header = document.createElement("div");
+    header.className = "date-group-header";
+
+    const title = document.createElement("span");
+    title.className = "date-group-title";
+    title.textContent = formatDateHeading(dateKey);
+
+    const badge = document.createElement("span");
+    badge.className = "date-group-count";
+    badge.textContent = `${groupItems.length} 项`;
+
+    header.appendChild(title);
+    header.appendChild(badge);
+    section.appendChild(header);
+
+    const grid = document.createElement("div");
+    grid.className = "feed-grid";
+    for (const item of groupItems) {
+      grid.appendChild(buildItemCard(item, flashId));
     }
-
-    const body = document.createElement("div");
-    body.className = "card-body";
-
-    const title = document.createElement("div");
-    title.className = "card-title";
-    title.title = item.filename;
-    title.textContent = item.filename;
-    body.appendChild(title);
-
-    const meta = document.createElement("div");
-    meta.className = "card-meta";
-    const dim = item.width && item.height ? `${item.width}×${item.height} · ` : "";
-    meta.textContent = `${dim}${formatBytes(item.size)}`;
-    const timeSpan = document.createElement("span");
-    timeSpan.textContent = (item.created_at || "").slice(11, 19);
-    meta.appendChild(timeSpan);
-    body.appendChild(meta);
-
-    const actions = document.createElement("div");
-    actions.className = "card-actions";
-
-    const primaryBtn = document.createElement("button");
-    primaryBtn.className = "btn-primary";
-    primaryBtn.textContent = item.kind === "image" ? "复制图片" : item.kind === "text" ? "复制文字" : "复制文件";
-    primaryBtn.addEventListener("click", () => copyItem(item, "auto"));
-    actions.appendChild(primaryBtn);
-
-    if (item.kind !== "text") {
-      if (item.kind === "image") {
-        const fileBtn = document.createElement("button");
-        fileBtn.className = "btn-secondary";
-        fileBtn.title = "作为文件复制（方便直接粘贴发文件）";
-        fileBtn.textContent = "文件";
-        fileBtn.addEventListener("click", () => copyItem(item, "file"));
-        actions.appendChild(fileBtn);
-      }
-      const locBtn = document.createElement("button");
-      locBtn.className = "btn-secondary";
-      locBtn.title = "在文件夹中定位";
-      locBtn.textContent = "位置";
-      locBtn.addEventListener("click", () => openLocation(item));
-      actions.appendChild(locBtn);
-    }
-
-    const delBtn = document.createElement("button");
-    delBtn.className = "btn-danger-ghost";
-    delBtn.title = "从列表移除（保留硬盘原文件）";
-    delBtn.textContent = "✕";
-    delBtn.addEventListener("click", () => removeItem(item.id));
-    actions.appendChild(delBtn);
-
-    body.appendChild(actions);
-    card.appendChild(body);
-    el.feedGrid.appendChild(card);
+    section.appendChild(grid);
+    el.feedGrid.appendChild(section);
   }
 }
 
@@ -420,6 +544,8 @@ function connectWs() {
 }
 
 async function init() {
+  initTheme();
+  initSidebar();
   try {
     await syncDesktopState();
     connectWs();
@@ -427,6 +553,16 @@ async function init() {
     showToast(`初始化失败：${err.message}`);
   }
 }
+
+el.toggleSidebarBtn.addEventListener("click", () => {
+  const next = !el.appShell.classList.contains("sidebar-collapsed");
+  applySidebarCollapsed(next);
+});
+
+el.themeToggleBtn.addEventListener("click", () => {
+  const current = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(current === "light" ? "dark" : "light");
+});
 
 el.nicSelect.addEventListener("change", async () => {
   if (!el.nicSelect.value) return;

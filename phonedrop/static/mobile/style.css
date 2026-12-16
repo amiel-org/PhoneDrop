@@ -1,12 +1,36 @@
 :root {
   --bg: #0b1120;
   --card: #131c31;
+  --surface-inset: #0b1120;
+  --track-bg: #1e293b;
   --border: #25324d;
   --text: #f1f5f9;
   --muted: #94a3b8;
   --sky: #0ea5e9;
+  --link-color: #7dd3fc;
   --emerald: #10b981;
+  --ok-text: #4ade80;
+  --err-text: #f87171;
   --danger: #ef4444;
+  --banner-bg: rgba(245, 158, 11, 0.16);
+  --banner-text: #fde68a;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f1f5f9;
+    --card: #ffffff;
+    --surface-inset: #f8fafc;
+    --track-bg: #e2e8f0;
+    --border: #dbe3ee;
+    --text: #0f172a;
+    --muted: #64748b;
+    --link-color: #0284c7;
+    --ok-text: #15803d;
+    --err-text: #dc2626;
+    --banner-bg: #fef3c7;
+    --banner-text: #92400e;
+  }
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -38,7 +62,7 @@ html, body {
   height: 42px;
   border-radius: 12px;
   background: linear-gradient(135deg, #38bdf8, #0284c7);
-  color: #082f49;
+  color: #ffffff;
   font-weight: 800;
   font-size: 16px;
   display: flex;
@@ -48,13 +72,13 @@ html, body {
 }
 .header h1 { margin: 0; font-size: 18px; }
 .header p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
-.header p.ok { color: #4ade80; }
-.header p.err { color: #f87171; }
+.header p.ok { color: var(--ok-text); }
+.header p.err { color: var(--err-text); }
 
 .wechat-banner {
-  background: rgba(245, 158, 11, 0.16);
+  background: var(--banner-bg);
   border: 1px solid #f59e0b;
-  color: #fde68a;
+  color: var(--banner-text);
   border-radius: 12px;
   padding: 12px 14px;
   font-size: 13px;
@@ -82,30 +106,51 @@ html, body {
 .hero-btn:active { transform: scale(0.97); }
 
 .camera-btn {
-  background: linear-gradient(160deg, #0369a1, #0c4a6e);
+  background: linear-gradient(160deg, #0284c7, #0c4a6e);
   border-color: rgba(56, 189, 248, 0.5);
 }
 .gallery-btn {
-  background: linear-gradient(160deg, #047857, #064e3b);
+  background: linear-gradient(160deg, #059669, #064e3b);
   border-color: rgba(52, 211, 153, 0.45);
 }
 
-.hero-icon { font-size: 32px; margin-bottom: 8px; }
+.hero-icon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hero-icon svg {
+  width: 24px;
+  height: 24px;
+}
 .hero-title { font-size: 15px; font-weight: 700; color: #ffffff; }
-.hero-desc { font-size: 11.5px; color: rgba(241, 245, 249, 0.8); margin-top: 5px; line-height: 1.4; }
+.hero-desc { font-size: 11.5px; color: rgba(241, 245, 249, 0.85); margin-top: 5px; line-height: 1.4; }
 
 .sub-action-row {
   text-align: center;
 }
 .text-link-btn {
-  display: inline-block;
-  color: #7dd3fc;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--link-color);
   font-size: 13px;
-  padding: 6px 12px;
+  padding: 7px 14px;
   border-radius: 999px;
   background: rgba(56, 189, 248, 0.1);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  border: 1px solid rgba(56, 189, 248, 0.28);
   cursor: pointer;
+}
+.link-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .card {
@@ -118,7 +163,7 @@ html, body {
 
 .text-card textarea {
   width: 100%;
-  background: #0b1120;
+  background: var(--surface-inset);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -154,7 +199,7 @@ html, body {
 .queue-empty { text-align: center; color: var(--muted); font-size: 12.5px; padding: 18px 8px; }
 
 .task-item {
-  background: #0b1120;
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 10px 11px;
@@ -170,7 +215,7 @@ html, body {
   border-radius: 8px;
   object-fit: cover;
   flex-shrink: 0;
-  background: #1e293b;
+  background: var(--track-bg);
   border: 1px solid var(--border);
 }
 .task-main {
@@ -193,7 +238,7 @@ html, body {
 .progress-track {
   height: 6px;
   border-radius: 999px;
-  background: #1e293b;
+  background: var(--track-bg);
   overflow: hidden;
   margin: 7px 0 6px;
 }
@@ -219,8 +264,8 @@ html, body {
   justify-content: space-between;
   gap: 8px;
 }
-.task-status.ok { color: #4ade80; }
-.task-status.err { color: #f87171; }
+.task-status.ok { color: var(--ok-text); }
+.task-status.err { color: var(--err-text); }
 .task-btns { flex-shrink: 0; }
 .task-mini-btn {
   border: 1px solid var(--border);
@@ -230,18 +275,18 @@ html, body {
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
-  background: #1e293b;
+  background: var(--track-bg);
   color: var(--text);
 }
 .task-mini-btn.retry {
-  background: rgba(14, 165, 233, 0.18);
+  background: rgba(14, 165, 233, 0.16);
   border-color: rgba(56, 189, 248, 0.45);
-  color: #7dd3fc;
+  color: var(--link-color);
 }
 .task-mini-btn.cancel {
-  background: rgba(239, 68, 68, 0.14);
+  background: rgba(239, 68, 68, 0.12);
   border-color: rgba(239, 68, 68, 0.35);
-  color: #fca5a5;
+  color: var(--err-text);
 }
 
 .sr-only {

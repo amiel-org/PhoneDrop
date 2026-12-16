@@ -7,8 +7,8 @@
   <link rel="stylesheet" href="/static/desktop/style.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
+  <div class="app-shell" id="appShell">
+    <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-badge">PD</div>
         <div>
@@ -58,30 +58,67 @@
           <input type="checkbox" id="autoCopyTextChk" checked />
           <span>收到手机文字自动写入电脑剪贴板</span>
         </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="autoCopyImageChk" />
+          <span>收到手机照片自动写入电脑剪贴板</span>
+        </label>
       </section>
     </aside>
 
     <main class="main-area">
       <header class="topbar">
-        <div class="tabs" id="filterTabs">
-          <button class="tab active" data-filter="all">全部</button>
-          <button class="tab" data-filter="image">照片</button>
-          <button class="tab" data-filter="video">视频</button>
-          <button class="tab" data-filter="text">文字</button>
+        <div class="topbar-left">
+          <button class="icon-btn" id="toggleSidebarBtn" title="收起/展开侧边栏" aria-label="收起或展开侧边栏">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
+          <div class="tabs" id="filterTabs">
+            <button class="tab active" data-filter="all">全部</button>
+            <button class="tab" data-filter="image">照片</button>
+            <button class="tab" data-filter="video">视频</button>
+            <button class="tab" data-filter="text">文字</button>
+          </div>
         </div>
         <div class="topbar-right">
-          <input type="search" id="searchInput" class="search-input" placeholder="搜索文件名或文本..." />
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input type="search" id="searchInput" class="search-input" placeholder="搜索文件名或文本..." />
+          </div>
           <span class="count-badge" id="countBadge">0 项</span>
+          <button class="btn-secondary btn-sm" id="batchModeBtn" title="多选批量复制或移除">批量管理</button>
+          <button class="icon-btn" id="themeToggleBtn" title="切换浅色/深色主题" aria-label="切换浅色或深色主题"></button>
         </div>
       </header>
 
+      <div class="batch-bar hidden" id="batchBar">
+        <span class="batch-count" id="batchCountLabel">已选 0 项</span>
+        <div class="batch-actions">
+          <button class="btn-secondary btn-sm" id="batchSelectAllBtn">全选当前</button>
+          <button class="btn-secondary btn-sm" id="batchClearSelBtn">取消全选</button>
+          <button class="btn-primary btn-sm" id="batchCopyBtn" disabled>批量复制文件</button>
+          <button class="btn-danger-outline btn-sm" id="batchDeleteBtn" disabled>批量移出列表</button>
+          <button class="btn-ghost btn-sm" id="batchExitBtn">完成</button>
+        </div>
+      </div>
+
       <div class="feed-scroll" id="feedContainer">
+        <div class="live-transfers hidden" id="liveTransfers"></div>
         <div class="empty-state" id="emptyState">
-          <div class="empty-icon">📷</div>
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          </div>
           <h2>等待手机传图或拍照</h2>
           <p>手机扫码后点“拍照直传”或批量选照片/视频，素材会无损落盘并实时出现在这里。</p>
         </div>
-        <div class="feed-grid" id="feedGrid"></div>
+        <div class="feed-groups" id="feedGrid"></div>
       </div>
     </main>
   </div>
@@ -89,11 +126,29 @@
   <div class="modal-backdrop hidden" id="previewModal">
     <div class="modal-card">
       <div class="modal-header">
-        <span id="modalTitle">预览</span>
+        <div class="modal-title-wrap">
+          <span id="modalTitle" class="modal-title-text">预览</span>
+          <span id="modalMeta" class="modal-meta-hint"></span>
+        </div>
         <div class="modal-actions">
-          <button class="btn-primary btn-sm" id="modalCopyBtn">复制</button>
+          <button class="btn-secondary btn-sm icon-inline-btn" id="modalPrevBtn" title="上一项 (←)" aria-label="上一项">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+          <button class="btn-secondary btn-sm icon-inline-btn" id="modalNextBtn" title="下一项 (→)" aria-label="下一项">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          </button>
+          <button class="btn-primary btn-sm" id="modalCopyBtn" title="复制 (Ctrl+C)">复制</button>
           <button class="btn-secondary btn-sm" id="modalLocateBtn">打开位置</button>
-          <button class="btn-ghost btn-sm" id="modalCloseBtn">关闭</button>
+          <button class="btn-ghost btn-sm icon-inline-btn" id="modalCloseBtn" title="关闭 (Esc)" aria-label="关闭">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
       </div>
       <div class="modal-body" id="modalBody"></div>

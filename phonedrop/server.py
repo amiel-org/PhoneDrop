@@ -12,17 +12,17 @@ from typing import Any, Callable, Optional
 
 import anyio
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import clipboard_win
-from .config import AppConfig, APP_ROOT, CONFIG_PATH, THUMBS_DIR, save_config
+from .config import AppConfig, CONFIG_PATH, get_static_dir, save_config
 from .network import discover_lan_interfaces, pick_default_interface
 from .qrcode_gen import generate_qr
-from .storage import DropItem, StorageManager
+from .storage import BROWSER_UNSUPPORTED_IMAGE_EXTS, DropItem, StorageManager, render_preview_jpeg, sanitize_filename
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = get_static_dir()
 MOBILE_DIR = STATIC_DIR / "mobile"
 DESKTOP_DIR = STATIC_DIR / "desktop"
 CHUNK_SIZE_BYTES = 4 * 1024 * 1024  # 4 MiB chunks for reliable large video transfers
@@ -39,6 +39,10 @@ class ChunkCompleteRequest(BaseModel):
     upload_id: str
 
 
+class ChunkAbortRequest(BaseModel):
+    upload_id: str
+
+
 class MobileTextRequest(BaseModel):
     text: str
 
@@ -50,6 +54,11 @@ class SelectNicRequest(BaseModel):
 class UpdateSettingsRequest(BaseModel):
     save_dir: Optional[str] = None
     auto_copy_text: Optional[bool] = None
+    auto_copy_image: Optional[bool] = None
+
+
+class BatchItemsRequest(BaseModel):
+    item_ids: list[str]
 
 
 class ServerState:
@@ -103,6 +112,7 @@ class ServerState:
             "token": self.config.token,
             "save_dir": str(self.storage.save_dir),
             "auto_copy_text": self.config.auto_copy_text,
+            "auto_copy_image": self.config.auto_copy_image,
             "pc_name": socket.gethostname(),
             "items": self.storage.list_items(),
         }
@@ -151,6 +161,16 @@ h1{font-size:20px;margin:0 0 10px;color:#f87171;}p{font-size:14px;line-height:1.
 </head><body><div class="card"><h1>访问口令无效或已刷新</h1>
 <p>请打开电脑端 PhoneDrop，用手机系统相机或浏览器重新扫描屏幕上的最新二维码。</p></div></body></html>"""
     return HTMLResponse(content=html, status_code=403)
+
+
+async def _maybe_auto_copy_image(state: ServerState, item: DropItem) -> bool:
+    if not state.config.auto_copy_image or item.kind != "image" or not item.saved_path:
+        return False
+    try:
+        await anyio.to_thread.run_sync(clipboard_win.copy_image_to_clipboard, item.saved_path)
+        return True
+    except Exception:
+        return False
 
 
 def create_app(state: ServerState) -> FastAPI:
@@ -226,10 +246,17 @@ def create_app(state: ServerState) -> FastAPI:
             )
         finally:
             await file.close()
-        await state.broadcast({"type": "item_added", "item": item.to_dict()})
+        copied = await _maybe_auto_copy_image(state, item)
+        await state.broadcast({"type": "item_added", "item": item.to_dict(), "auto_copied": copied})
         if state.on_item_received:
             state.on_item_received(item)
-        return {"ok": True, "item_id": item.id, "filename": item.filename, "size": item.size}
+        return {
+            "ok": True,
+            "item_id": item.id,
+            "filename": item.filename,
+            "size": item.size,
+            "auto_copied": copied,
+        }
 
     @app.post("/api/mobile/chunk/init")
     async def mobile_chunk_init(
@@ -248,6 +275,17 @@ def create_app(state: ServerState) -> FastAPI:
             )
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": upload_id,
+                "filename": sanitize_filename(body.filename),
+                "size": body.size,
+                "done_chunks": 0,
+                "total_chunks": body.total_chunks,
+                "status": "started",
+            }
+        )
         return {"ok": True, "upload_id": upload_id}
 
     @app.post("/api/mobile/chunk/part")
@@ -260,12 +298,43 @@ def create_app(state: ServerState) -> FastAPI:
     ) -> dict[str, Any]:
         _verify_mobile(request, state, t)
         try:
-            await anyio.to_thread.run_sync(state.storage.write_chunk, upload_id, index, chunk.file)
+            progress = await anyio.to_thread.run_sync(state.storage.write_chunk, upload_id, index, chunk.file)
         except (ValueError, FileNotFoundError) as err:
             raise HTTPException(status_code=400, detail=str(err))
         finally:
             await chunk.close()
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": upload_id,
+                "filename": progress["filename"],
+                "size": progress["total_size"],
+                "done_chunks": progress["done_chunks"],
+                "total_chunks": progress["total_chunks"],
+                "status": "uploading",
+            }
+        )
         return {"ok": True, "index": index}
+
+    @app.post("/api/mobile/chunk/abort")
+    async def mobile_chunk_abort(
+        body: ChunkAbortRequest,
+        request: Request,
+        t: Optional[str] = Query(default=None),
+    ) -> dict[str, Any]:
+        _verify_mobile(request, state, t)
+        try:
+            removed = await anyio.to_thread.run_sync(state.storage.abort_chunked_upload, body.upload_id)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": body.upload_id,
+                "status": "aborted",
+            }
+        )
+        return {"ok": True, "removed": removed}
 
     @app.post("/api/mobile/chunk/complete")
     async def mobile_chunk_complete(
@@ -278,10 +347,24 @@ def create_app(state: ServerState) -> FastAPI:
             item = await anyio.to_thread.run_sync(state.storage.complete_chunked_upload, body.upload_id)
         except (ValueError, FileNotFoundError) as err:
             raise HTTPException(status_code=400, detail=str(err))
-        await state.broadcast({"type": "item_added", "item": item.to_dict()})
+        copied = await _maybe_auto_copy_image(state, item)
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": body.upload_id,
+                "status": "completed",
+            }
+        )
+        await state.broadcast({"type": "item_added", "item": item.to_dict(), "auto_copied": copied})
         if state.on_item_received:
             state.on_item_received(item)
-        return {"ok": True, "item_id": item.id, "filename": item.filename, "size": item.size}
+        return {
+            "ok": True,
+            "item_id": item.id,
+            "filename": item.filename,
+            "size": item.size,
+            "auto_copied": copied,
+        }
 
     @app.post("/api/mobile/text")
     async def mobile_text(
@@ -362,11 +445,14 @@ def create_app(state: ServerState) -> FastAPI:
             state.config.save_dir = str(resolved)
         if body.auto_copy_text is not None:
             state.config.auto_copy_text = bool(body.auto_copy_text)
+        if body.auto_copy_image is not None:
+            state.config.auto_copy_image = bool(body.auto_copy_image)
         save_config(state.config, state.config_path)
         return {
             "ok": True,
             "save_dir": str(state.storage.save_dir),
             "auto_copy_text": state.config.auto_copy_text,
+            "auto_copy_image": state.config.auto_copy_image,
         }
 
     @app.post("/api/desktop/pick-folder")
@@ -388,6 +474,53 @@ def create_app(state: ServerState) -> FastAPI:
         _verify_desktop(request, state, s)
         await anyio.to_thread.run_sync(clipboard_win.open_in_explorer, state.storage.save_dir, False)
         return {"ok": True}
+
+    @app.post("/api/desktop/items/batch-copy")
+    async def desktop_batch_copy_items(
+        body: BatchItemsRequest,
+        request: Request,
+        s: Optional[str] = Query(default=None),
+    ) -> dict[str, Any]:
+        _verify_desktop(request, state, s)
+        if not body.item_ids:
+            raise HTTPException(status_code=400, detail="No items selected")
+        file_paths: list[str] = []
+        texts: list[str] = []
+        for item_id in body.item_ids:
+            item = state.storage.get_item(item_id)
+            if not item:
+                continue
+            if item.kind == "text":
+                if item.text_preview:
+                    texts.append(item.text_preview)
+            elif item.saved_path and Path(item.saved_path).exists():
+                file_paths.append(item.saved_path)
+        if file_paths:
+            await anyio.to_thread.run_sync(clipboard_win.copy_files_to_clipboard, file_paths)
+            return {"ok": True, "mode": "files", "count": len(file_paths)}
+        if texts:
+            await anyio.to_thread.run_sync(clipboard_win.copy_text_to_clipboard, "\n\n".join(texts))
+            return {"ok": True, "mode": "text", "count": len(texts)}
+        raise HTTPException(status_code=404, detail="Selected files not found")
+
+    @app.post("/api/desktop/items/batch-delete")
+    async def desktop_batch_delete_items(
+        body: BatchItemsRequest,
+        request: Request,
+        delete_file: bool = Query(default=False),
+        s: Optional[str] = Query(default=None),
+    ) -> dict[str, Any]:
+        _verify_desktop(request, state, s)
+        if not body.item_ids:
+            return {"ok": True, "deleted": 0, "ids": []}
+        removed_ids: list[str] = []
+        for item_id in body.item_ids:
+            ok = await anyio.to_thread.run_sync(state.storage.delete_item, item_id, delete_file)
+            if ok:
+                removed_ids.append(item_id)
+        if removed_ids:
+            await state.broadcast({"type": "items_deleted", "ids": removed_ids})
+        return {"ok": True, "deleted": len(removed_ids), "ids": removed_ids}
 
     @app.post("/api/desktop/items/{item_id}/copy")
     async def desktop_copy_item(
@@ -457,6 +590,35 @@ def create_app(state: ServerState) -> FastAPI:
             raise HTTPException(status_code=404, detail="Thumbnail file missing")
         return FileResponse(thumb_path, media_type="image/jpeg")
 
+    @app.get("/media/preview/{item_id}", response_model=None)
+    async def media_preview(
+        item_id: str,
+        request: Request,
+        s: Optional[str] = Query(default=None),
+    ) -> Response:
+        """Serve browser-viewable image preview (transcoding HEIC/HEIF/TIFF to JPEG on the fly)."""
+        _verify_desktop(request, state, s)
+        item = state.storage.get_item(item_id)
+        if not item or not item.saved_path:
+            raise HTTPException(status_code=404, detail="File not found")
+        file_path = Path(item.saved_path)
+        if not file_path.exists():
+            raise HTTPException(status_code=404, detail="File missing on disk")
+        cache_headers = {"Cache-Control": "private, max-age=3600"}
+        if item.kind == "image" and file_path.suffix.lower() in BROWSER_UNSUPPORTED_IMAGE_EXTS:
+            cache_path = state.storage.thumbs_dir / f"{item.id}.preview.jpg"
+            try:
+                if cache_path.exists() and cache_path.stat().st_mtime >= file_path.stat().st_mtime:
+                    return FileResponse(cache_path, media_type="image/jpeg", headers=cache_headers)
+                jpeg_bytes = await anyio.to_thread.run_sync(render_preview_jpeg, file_path)
+                tmp_cache = state.storage.thumbs_dir / f"{item.id}.preview.{secrets.token_hex(4)}.tmp"
+                tmp_cache.write_bytes(jpeg_bytes)
+                tmp_cache.replace(cache_path)
+            except Exception as err:
+                raise HTTPException(status_code=500, detail=f"Preview transcode failed: {err}")
+            return Response(content=jpeg_bytes, media_type="image/jpeg", headers=cache_headers)
+        return FileResponse(file_path, media_type=item.mime_type, headers=cache_headers)
+
     @app.get("/media/file/{item_id}", response_model=None)
     async def media_file(
         item_id: str,
@@ -484,7 +646,9 @@ def create_app(state: ServerState) -> FastAPI:
         state.ws_clients.add(websocket)
         try:
             while True:
-                await websocket.receive_text()
+                msg = await websocket.receive_text()
+                if msg == "ping":
+                    await websocket.send_json({"type": "pong"})
         except WebSocketDisconnect:
             state.ws_clients.discard(websocket)
         except Exception:

@@ -72,6 +72,7 @@ class AppConfig:
     save_dir: str = field(default_factory=default_save_dir)
     preferred_nic: Optional[str] = None
     auto_copy_text: bool = True
+    auto_copy_image: bool = False
     max_history: int = 300
 
     def ensure_dirs(self) -> None:
@@ -93,6 +94,7 @@ def load_config(path: Path = CONFIG_PATH) -> AppConfig:
                 save_dir=str(raw.get("save_dir") or default_save_dir()),
                 preferred_nic=raw.get("preferred_nic"),
                 auto_copy_text=bool(raw.get("auto_copy_text", True)),
+                auto_copy_image=bool(raw.get("auto_copy_image", False)),
                 max_history=int(raw.get("max_history", 300)),
             )
             cfg.ensure_dirs()

@@ -335,8 +335,8 @@ class StorageManager:
         index: int,
         data_stream: BinaryIO,
         max_chunk_bytes: int = MAX_CHUNK_BYTES,
-    ) -> None:
-        """Persist a single validated chunk atomically inside staging."""
+    ) -> dict:
+        """Persist a single validated chunk atomically inside staging and return progress info."""
         work_dir = self._resolve_staging_dir(upload_id)
         meta_path = work_dir / "meta.json"
         if not meta_path.exists():
@@ -363,6 +363,14 @@ class StorageManager:
         except Exception:
             tmp_path.unlink(missing_ok=True)
             raise
+
+        done_chunks = sum(1 for entry in work_dir.iterdir() if entry.name.startswith("part_") and not entry.name.endswith(".tmp"))
+        return {
+            "filename": meta["filename"],
+            "total_size": int(meta["total_size"]),
+            "done_chunks": done_chunks,
+            "total_chunks": total_chunks,
+        }
 
     def abort_chunked_upload(self, upload_id: str) -> bool:
         """Delete staging files for a cancelled or failed chunked upload."""

@@ -20,7 +20,7 @@ from . import clipboard_win
 from .config import AppConfig, CONFIG_PATH, get_static_dir, save_config
 from .network import discover_lan_interfaces, pick_default_interface
 from .qrcode_gen import generate_qr
-from .storage import BROWSER_UNSUPPORTED_IMAGE_EXTS, DropItem, StorageManager, render_preview_jpeg
+from .storage import BROWSER_UNSUPPORTED_IMAGE_EXTS, DropItem, StorageManager, render_preview_jpeg, sanitize_filename
 
 STATIC_DIR = get_static_dir()
 MOBILE_DIR = STATIC_DIR / "mobile"
@@ -54,6 +54,7 @@ class SelectNicRequest(BaseModel):
 class UpdateSettingsRequest(BaseModel):
     save_dir: Optional[str] = None
     auto_copy_text: Optional[bool] = None
+    auto_copy_image: Optional[bool] = None
 
 
 class ServerState:
@@ -107,6 +108,7 @@ class ServerState:
             "token": self.config.token,
             "save_dir": str(self.storage.save_dir),
             "auto_copy_text": self.config.auto_copy_text,
+            "auto_copy_image": self.config.auto_copy_image,
             "pc_name": socket.gethostname(),
             "items": self.storage.list_items(),
         }
@@ -155,6 +157,16 @@ h1{font-size:20px;margin:0 0 10px;color:#f87171;}p{font-size:14px;line-height:1.
 </head><body><div class="card"><h1>访问口令无效或已刷新</h1>
 <p>请打开电脑端 PhoneDrop，用手机系统相机或浏览器重新扫描屏幕上的最新二维码。</p></div></body></html>"""
     return HTMLResponse(content=html, status_code=403)
+
+
+async def _maybe_auto_copy_image(state: ServerState, item: DropItem) -> bool:
+    if not state.config.auto_copy_image or item.kind != "image" or not item.saved_path:
+        return False
+    try:
+        await anyio.to_thread.run_sync(clipboard_win.copy_image_to_clipboard, item.saved_path)
+        return True
+    except Exception:
+        return False
 
 
 def create_app(state: ServerState) -> FastAPI:
@@ -230,10 +242,17 @@ def create_app(state: ServerState) -> FastAPI:
             )
         finally:
             await file.close()
-        await state.broadcast({"type": "item_added", "item": item.to_dict()})
+        copied = await _maybe_auto_copy_image(state, item)
+        await state.broadcast({"type": "item_added", "item": item.to_dict(), "auto_copied": copied})
         if state.on_item_received:
             state.on_item_received(item)
-        return {"ok": True, "item_id": item.id, "filename": item.filename, "size": item.size}
+        return {
+            "ok": True,
+            "item_id": item.id,
+            "filename": item.filename,
+            "size": item.size,
+            "auto_copied": copied,
+        }
 
     @app.post("/api/mobile/chunk/init")
     async def mobile_chunk_init(
@@ -252,6 +271,17 @@ def create_app(state: ServerState) -> FastAPI:
             )
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": upload_id,
+                "filename": sanitize_filename(body.filename),
+                "size": body.size,
+                "done_chunks": 0,
+                "total_chunks": body.total_chunks,
+                "status": "started",
+            }
+        )
         return {"ok": True, "upload_id": upload_id}
 
     @app.post("/api/mobile/chunk/part")
@@ -264,11 +294,22 @@ def create_app(state: ServerState) -> FastAPI:
     ) -> dict[str, Any]:
         _verify_mobile(request, state, t)
         try:
-            await anyio.to_thread.run_sync(state.storage.write_chunk, upload_id, index, chunk.file)
+            progress = await anyio.to_thread.run_sync(state.storage.write_chunk, upload_id, index, chunk.file)
         except (ValueError, FileNotFoundError) as err:
             raise HTTPException(status_code=400, detail=str(err))
         finally:
             await chunk.close()
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": upload_id,
+                "filename": progress["filename"],
+                "size": progress["total_size"],
+                "done_chunks": progress["done_chunks"],
+                "total_chunks": progress["total_chunks"],
+                "status": "uploading",
+            }
+        )
         return {"ok": True, "index": index}
 
     @app.post("/api/mobile/chunk/abort")
@@ -282,6 +323,13 @@ def create_app(state: ServerState) -> FastAPI:
             removed = await anyio.to_thread.run_sync(state.storage.abort_chunked_upload, body.upload_id)
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": body.upload_id,
+                "status": "aborted",
+            }
+        )
         return {"ok": True, "removed": removed}
 
     @app.post("/api/mobile/chunk/complete")
@@ -295,10 +343,24 @@ def create_app(state: ServerState) -> FastAPI:
             item = await anyio.to_thread.run_sync(state.storage.complete_chunked_upload, body.upload_id)
         except (ValueError, FileNotFoundError) as err:
             raise HTTPException(status_code=400, detail=str(err))
-        await state.broadcast({"type": "item_added", "item": item.to_dict()})
+        copied = await _maybe_auto_copy_image(state, item)
+        await state.broadcast(
+            {
+                "type": "upload_progress",
+                "upload_id": body.upload_id,
+                "status": "completed",
+            }
+        )
+        await state.broadcast({"type": "item_added", "item": item.to_dict(), "auto_copied": copied})
         if state.on_item_received:
             state.on_item_received(item)
-        return {"ok": True, "item_id": item.id, "filename": item.filename, "size": item.size}
+        return {
+            "ok": True,
+            "item_id": item.id,
+            "filename": item.filename,
+            "size": item.size,
+            "auto_copied": copied,
+        }
 
     @app.post("/api/mobile/text")
     async def mobile_text(
@@ -379,11 +441,14 @@ def create_app(state: ServerState) -> FastAPI:
             state.config.save_dir = str(resolved)
         if body.auto_copy_text is not None:
             state.config.auto_copy_text = bool(body.auto_copy_text)
+        if body.auto_copy_image is not None:
+            state.config.auto_copy_image = bool(body.auto_copy_image)
         save_config(state.config, state.config_path)
         return {
             "ok": True,
             "save_dir": str(state.storage.save_dir),
             "auto_copy_text": state.config.auto_copy_text,
+            "auto_copy_image": state.config.auto_copy_image,
         }
 
     @app.post("/api/desktop/pick-folder")

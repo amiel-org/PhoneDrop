@@ -21,7 +21,7 @@ html, body {
 .container {
   max-width: 520px;
   margin: 0 auto;
-  padding: 16px 14px 36px;
+  padding: 16px 14px calc(36px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -123,7 +123,7 @@ html, body {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 10px;
-  font-size: 14px;
+  font-size: 16px;
   font-family: inherit;
   resize: vertical;
 }
@@ -159,6 +159,24 @@ html, body {
   border-radius: 10px;
   padding: 10px 11px;
 }
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.task-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #1e293b;
+  border: 1px solid var(--border);
+}
+.task-main {
+  flex: 1;
+  min-width: 0;
+}
 .task-top {
   display: flex;
   justify-content: space-between;
@@ -177,7 +195,7 @@ html, body {
   border-radius: 999px;
   background: #1e293b;
   overflow: hidden;
-  margin: 8px 0 6px;
+  margin: 7px 0 6px;
 }
 .progress-fill {
   height: 100%;
@@ -186,9 +204,45 @@ html, body {
   transition: width 0.15s;
 }
 .progress-fill.error { background: var(--danger); }
-.task-status { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; }
+.task-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.task-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
 .task-status.ok { color: #4ade80; }
 .task-status.err { color: #f87171; }
+.task-btns { flex-shrink: 0; }
+.task-mini-btn {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  background: #1e293b;
+  color: var(--text);
+}
+.task-mini-btn.retry {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+.task-mini-btn.cancel {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
 
 .sr-only {
   position: absolute;

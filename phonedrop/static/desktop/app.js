@@ -6,6 +6,7 @@ const state = {
   filter: "all",
   query: "",
   modalItem: null,
+  activeTransfers: new Map(),
 };
 
 const el = {
@@ -22,14 +23,19 @@ const el = {
   pickFolderBtn: document.getElementById("pickFolderBtn"),
   openDirBtn: document.getElementById("openDirBtn"),
   autoCopyTextChk: document.getElementById("autoCopyTextChk"),
+  autoCopyImageChk: document.getElementById("autoCopyImageChk"),
   filterTabs: document.getElementById("filterTabs"),
   searchInput: document.getElementById("searchInput"),
   countBadge: document.getElementById("countBadge"),
+  liveTransfers: document.getElementById("liveTransfers"),
   emptyState: document.getElementById("emptyState"),
   feedGrid: document.getElementById("feedGrid"),
   previewModal: document.getElementById("previewModal"),
   modalTitle: document.getElementById("modalTitle"),
+  modalMeta: document.getElementById("modalMeta"),
   modalBody: document.getElementById("modalBody"),
+  modalPrevBtn: document.getElementById("modalPrevBtn"),
+  modalNextBtn: document.getElementById("modalNextBtn"),
   modalCopyBtn: document.getElementById("modalCopyBtn"),
   modalLocateBtn: document.getElementById("modalLocateBtn"),
   modalCloseBtn: document.getElementById("modalCloseBtn"),
@@ -94,6 +100,43 @@ function renderNetwork(data) {
   el.qrBox.innerHTML = data.qr_svg || '<div class="qr-empty">二维码生成中...</div>';
   el.qrUrlInput.value = data.qr_url || "";
   el.nicMeta.textContent = `当前监听端口 ${data.port} · 已自动屏蔽 xray_tun 等虚拟网卡`;
+}
+
+function renderLiveTransfers() {
+  const entries = Array.from(state.activeTransfers.values());
+  el.liveTransfers.classList.toggle("hidden", entries.length === 0);
+  el.liveTransfers.innerHTML = "";
+
+  for (const tr of entries) {
+    const pct = tr.totalChunks > 0 ? Math.min(99, Math.round((tr.doneChunks / tr.totalChunks) * 100)) : 0;
+    const bar = document.createElement("div");
+    bar.className = "transfer-bar";
+
+    const top = document.createElement("div");
+    top.className = "transfer-top";
+
+    const name = document.createElement("span");
+    name.className = "transfer-name";
+    name.textContent = `正在接收：${tr.filename} (${formatBytes(tr.size)})`;
+
+    const pctSpan = document.createElement("span");
+    pctSpan.className = "transfer-pct";
+    pctSpan.textContent = `${tr.doneChunks}/${tr.totalChunks} 分片 · ${pct}%`;
+
+    top.appendChild(name);
+    top.appendChild(pctSpan);
+
+    const track = document.createElement("div");
+    track.className = "transfer-track";
+    const fill = document.createElement("div");
+    fill.className = "transfer-fill";
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+
+    bar.appendChild(top);
+    bar.appendChild(track);
+    el.liveTransfers.appendChild(bar);
+  }
 }
 
 function getFilteredItems() {
@@ -221,9 +264,32 @@ async function removeItem(itemId) {
   try {
     await api(`/api/desktop/items/${itemId}?delete_file=false`, { method: "DELETE" });
     state.items = state.items.filter((x) => x.id !== itemId);
+    if (state.modalItem && state.modalItem.id === itemId) {
+      closeModal();
+    }
     renderFeed();
   } catch (err) {
     showToast(`移除失败：${err.message}`);
+  }
+}
+
+function updateModalNav() {
+  if (!state.modalItem) return;
+  const list = getFilteredItems();
+  const idx = list.findIndex((x) => x.id === state.modalItem.id);
+  const posText = idx >= 0 ? `${idx + 1} / ${list.length}` : "";
+  el.modalMeta.textContent = `${posText ? posText + " · " : ""}←/→ 切换 · Ctrl+C 复制 · Esc 关闭`;
+  el.modalPrevBtn.disabled = idx <= 0;
+  el.modalNextBtn.disabled = idx < 0 || idx >= list.length - 1;
+}
+
+function navigateModal(delta) {
+  if (!state.modalItem) return;
+  const list = getFilteredItems();
+  const idx = list.findIndex((x) => x.id === state.modalItem.id);
+  const nextIdx = idx + delta;
+  if (idx >= 0 && nextIdx >= 0 && nextIdx < list.length) {
+    openModal(list[nextIdx]);
   }
 }
 
@@ -253,6 +319,7 @@ function openModal(item) {
     pre.textContent = `文件已保存至：\n${item.saved_path || ""}`;
     el.modalBody.appendChild(pre);
   }
+  updateModalNav();
   el.previewModal.classList.remove("hidden");
 }
 
@@ -267,6 +334,7 @@ async function syncDesktopState() {
   el.pcNameLabel.textContent = `电脑：${data.pc_name || "Windows"} · 无损快传`;
   el.saveDirLabel.textContent = data.save_dir || "";
   el.autoCopyTextChk.checked = Boolean(data.auto_copy_text);
+  el.autoCopyImageChk.checked = Boolean(data.auto_copy_image);
   state.items = data.items || [];
   renderNetwork(data);
   renderFeed();
@@ -303,16 +371,36 @@ function connectWs() {
     if (msg.type === "pong") {
       return;
     }
+    if (msg.type === "upload_progress" && msg.upload_id) {
+      if (msg.status === "completed" || msg.status === "aborted") {
+        state.activeTransfers.delete(msg.upload_id);
+      } else {
+        state.activeTransfers.set(msg.upload_id, {
+          filename: msg.filename || "大文件",
+          size: msg.size || 0,
+          doneChunks: msg.done_chunks || 0,
+          totalChunks: msg.total_chunks || 1,
+        });
+      }
+      renderLiveTransfers();
+      return;
+    }
     if (msg.type === "item_added" && msg.item) {
       state.items = [msg.item, ...state.items.filter((x) => x.id !== msg.item.id)];
       renderFeed(msg.item.id);
+      if (state.modalItem) updateModalNav();
       if (msg.item.kind === "text" && msg.auto_copied) {
         showToast("收到手机文字并已自动写入剪贴板");
+      } else if (msg.item.kind === "image" && msg.auto_copied) {
+        showToast(`已收到照片并写入剪贴板：${msg.item.filename}`);
       } else {
         showToast(`已收到：${msg.item.filename}`);
       }
     } else if (msg.type === "item_deleted") {
       state.items = state.items.filter((x) => x.id !== msg.id);
+      if (state.modalItem && state.modalItem.id === msg.id) {
+        closeModal();
+      }
       renderFeed();
     } else if (msg.type === "network_changed" || msg.type === "token_rotated") {
       renderNetwork(msg);
@@ -395,6 +483,15 @@ el.autoCopyTextChk.addEventListener("change", async () => {
   showToast(el.autoCopyTextChk.checked ? "已开启自动复制手机文字" : "已关闭自动复制手机文字");
 });
 
+el.autoCopyImageChk.addEventListener("change", async () => {
+  await api("/api/desktop/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ auto_copy_image: el.autoCopyImageChk.checked }),
+  });
+  showToast(el.autoCopyImageChk.checked ? "已开启收到照片自动写入剪贴板" : "已关闭照片自动写入剪贴板");
+});
+
 el.filterTabs.addEventListener("click", (e) => {
   const btn = e.target.closest(".tab");
   if (!btn) return;
@@ -410,6 +507,8 @@ el.searchInput.addEventListener("input", () => {
 });
 
 el.modalCloseBtn.addEventListener("click", closeModal);
+el.modalPrevBtn.addEventListener("click", () => navigateModal(-1));
+el.modalNextBtn.addEventListener("click", () => navigateModal(1));
 el.previewModal.addEventListener("click", (e) => {
   if (e.target === el.previewModal) closeModal();
 });
@@ -418,6 +517,26 @@ el.modalCopyBtn.addEventListener("click", () => {
 });
 el.modalLocateBtn.addEventListener("click", () => {
   if (state.modalItem) openLocation(state.modalItem);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!state.modalItem || el.previewModal.classList.contains("hidden")) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeModal();
+  } else if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    navigateModal(-1);
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    navigateModal(1);
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+    const selected = window.getSelection ? window.getSelection().toString() : "";
+    if (!selected) {
+      e.preventDefault();
+      copyItem(state.modalItem, "auto");
+    }
+  }
 });
 
 init();

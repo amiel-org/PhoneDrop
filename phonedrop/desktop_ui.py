@@ -6,7 +6,6 @@ import json
 import threading
 import time
 import urllib.request
-from pathlib import Path
 from typing import Optional
 
 import uvicorn
@@ -16,7 +15,7 @@ from . import clipboard_win
 from .config import DATA_DIR, load_config
 from .network import pick_available_port
 from .server import ServerState, create_app
-from .storage import StorageManager
+from .storage import DropItem, StorageManager
 from .tray_win import WindowsTrayIcon, ensure_app_icon
 
 
@@ -95,15 +94,34 @@ def run_application(headless: bool = False) -> None:
     port = pick_available_port(cfg.port)
     storage = StorageManager(save_dir=cfg.save_dir, max_history=cfg.max_history)
     window_ref: dict[str, Optional[webview.Window]] = {"win": None}
+    tray_ref: dict[str, Optional[WindowsTrayIcon]] = {"tray": None}
+    window_hidden = {"flag": False}
+    last_balloon_ts = {"ts": 0.0}
     quitting = {"flag": False}
 
     def show_window() -> None:
+        window_hidden["flag"] = False
         if window_ref["win"]:
             try:
                 window_ref["win"].show()
                 window_ref["win"].restore()
             except Exception:
                 pass
+
+    def on_item_received(item: DropItem) -> None:
+        tray_inst = tray_ref["tray"]
+        if not tray_inst or not window_hidden["flag"]:
+            return
+        now = time.monotonic()
+        if now - last_balloon_ts["ts"] < 1.5:
+            return
+        last_balloon_ts["ts"] = now
+        if item.kind == "text":
+            snippet = (item.text_preview or "").replace("\n", " ")[:48]
+            tray_inst.show_balloon("PhoneDrop 收到手机文字", snippet or "已收到新文本")
+        else:
+            label = "照片" if item.kind == "image" else "视频" if item.kind == "video" else "文件"
+            tray_inst.show_balloon(f"PhoneDrop 已收到{label}", f"{item.filename} 已无损保存，点击托盘可查看。")
 
     def pick_folder() -> Optional[str]:
         win = window_ref["win"]
@@ -119,6 +137,7 @@ def run_application(headless: bool = False) -> None:
         storage=storage,
         port=port,
         folder_picker=pick_folder,
+        on_item_received=on_item_received,
         on_show_window=show_window,
     )
     app = create_app(state)
@@ -155,13 +174,11 @@ def run_application(headless: bool = False) -> None:
     def open_save_dir() -> None:
         clipboard_win.open_in_explorer(storage.save_dir, select_file=False)
 
-    tray: Optional[WindowsTrayIcon] = None
-
     def exit_app() -> None:
         quitting["flag"] = True
         _clear_runtime_info()
-        if tray:
-            tray.stop()
+        if tray_ref["tray"]:
+            tray_ref["tray"].stop()
         server_thread.stop()
         if window_ref["win"]:
             try:
@@ -176,12 +193,14 @@ def run_application(headless: bool = False) -> None:
         on_open_dir=open_save_dir,
         on_exit=exit_app,
     )
+    tray_ref["tray"] = tray
 
     hide_notified = {"done": False}
 
     def on_closing() -> bool:
         if quitting["flag"]:
             return True
+        window_hidden["flag"] = True
         win.hide()
         if not hide_notified["done"]:
             hide_notified["done"] = True

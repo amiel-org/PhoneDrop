@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from phonedrop import clipboard_win
 from phonedrop.config import AppConfig, get_data_dir, get_static_dir
 from phonedrop.network import discover_lan_interfaces, filter_lan_interfaces
 from phonedrop.qrcode_gen import generate_qr
@@ -103,7 +104,9 @@ def test_storage_lossless_dedup_exif_and_chunked_merge(tmp_path: Path) -> None:
     parts = [big_payload[i : i + part_size] for i in range(0, len(big_payload), part_size)]
     upload_id = mgr.init_chunked_upload("clip.mp4", len(big_payload), len(parts), "video/mp4")
     for idx, chunk in enumerate(parts):
-        mgr.write_chunk(upload_id, idx, io.BytesIO(chunk))
+        progress = mgr.write_chunk(upload_id, idx, io.BytesIO(chunk))
+        assert progress["done_chunks"] == idx + 1
+        assert progress["total_chunks"] == len(parts)
     video_item = mgr.complete_chunked_upload(upload_id)
     assert video_item.saved_path is not None
     assert Path(video_item.saved_path).read_bytes() == big_payload
@@ -175,12 +178,13 @@ def test_config_frozen_and_env_data_dir(tmp_path: Path, monkeypatch) -> None:
     assert get_static_dir() == tmp_path / "bundle" / "phonedrop" / "static"
 
 
-def test_server_auth_isolation_heic_preview_and_upload_flow(tmp_path: Path) -> None:
+def test_server_auth_isolation_heic_preview_progress_and_auto_copy(tmp_path: Path, monkeypatch) -> None:
     cfg = AppConfig(
         port=8765,
         token="mobile-secret-123",
         save_dir=str(tmp_path / "drops"),
         auto_copy_text=False,
+        auto_copy_image=False,
     )
     mgr = StorageManager(
         cfg.save_dir,
@@ -189,6 +193,9 @@ def test_server_auth_isolation_heic_preview_and_upload_flow(tmp_path: Path) -> N
         staging_dir=tmp_path / "staging",
     )
     shown = {"called": False}
+    copied_images: list[str] = []
+    monkeypatch.setattr(clipboard_win, "copy_image_to_clipboard", lambda path: copied_images.append(str(path)))
+
     state = ServerState(
         config=cfg,
         storage=mgr,
@@ -220,16 +227,24 @@ def test_server_auth_isolation_heic_preview_and_upload_flow(tmp_path: Path) -> N
     st = client.get("/api/desktop/state?s=desktop-secret-xyz")
     assert st.status_code == 200
     assert st.json()["token"] == "mobile-secret-123"
+    assert st.json()["auto_copy_image"] is False
     assert client.post("/api/desktop/show?s=wrong").status_code == 403
     assert client.post("/api/desktop/show?s=desktop-secret-xyz").status_code == 200
     assert shown["called"] is True
+
+    # Enable auto_copy_image setting via desktop API
+    upd = client.post(
+        "/api/desktop/settings?s=desktop-secret-xyz",
+        json={"auto_copy_image": True},
+    )
+    assert upd.status_code == 200 and upd.json()["auto_copy_image"] is True
 
     # Simulated LAN IP cannot hit desktop endpoint even with desktop secret
     state.allow_testclient = False
     assert client.get("/api/desktop/state?s=desktop-secret-xyz").status_code == 403
     state.allow_testclient = True
 
-    # Mobile upload + WebSocket realtime broadcast + ping/pong heartbeat
+    # Mobile upload + WebSocket realtime broadcast + auto_copy_image + ping/pong heartbeat
     img = Image.new("RGB", (64, 64), (10, 200, 120))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -244,15 +259,61 @@ def test_server_auth_isolation_heic_preview_and_upload_flow(tmp_path: Path) -> N
             files={"file": ("shot.png", png_bytes, "image/png")},
         )
         assert up.status_code == 200
+        assert up.json()["auto_copied"] is True
+        assert len(copied_images) == 1
         item_id = up.json()["item_id"]
         event = ws.receive_json()
         assert event["type"] == "item_added"
+        assert event["auto_copied"] is True
         assert event["item"]["id"] == item_id
+
+        # Chunked upload progress broadcast via WebSocket
+        payload = b"ABCDEF" * 100
+        init_r = client.post(
+            "/api/mobile/chunk/init?t=mobile-secret-123",
+            json={"filename": "vid.mp4", "size": len(payload), "total_chunks": 2, "content_type": "video/mp4"},
+        )
+        uid = init_r.json()["upload_id"]
+        ev_start = ws.receive_json()
+        assert ev_start["type"] == "upload_progress" and ev_start["status"] == "started"
+
+        assert client.post(
+            "/api/mobile/chunk/part?t=mobile-secret-123",
+            data={"upload_id": uid, "index": "5"},
+            files={"chunk": ("bad", b"123", "application/octet-stream")},
+        ).status_code == 400
+        assert client.post(
+            "/api/mobile/chunk/part?t=mobile-secret-123",
+            data={"upload_id": uid, "index": "0"},
+            files={"chunk": ("p0", payload[:300], "application/octet-stream")},
+        ).status_code == 200
+        ev_p0 = ws.receive_json()
+        assert ev_p0["type"] == "upload_progress" and ev_p0["done_chunks"] == 1
+
+        assert client.post(
+            "/api/mobile/chunk/part?t=mobile-secret-123",
+            data={"upload_id": uid, "index": "1"},
+            files={"chunk": ("p1", payload[300:], "application/octet-stream")},
+        ).status_code == 200
+        ev_p1 = ws.receive_json()
+        assert ev_p1["type"] == "upload_progress" and ev_p1["done_chunks"] == 2
+
+        comp_r = client.post(
+            "/api/mobile/chunk/complete?t=mobile-secret-123",
+            json={"upload_id": uid},
+        )
+        assert comp_r.status_code == 200
+        vid_id = comp_r.json()["item_id"]
+        ev_done = ws.receive_json()
+        assert ev_done["type"] == "upload_progress" and ev_done["status"] == "completed"
+        ev_vid = ws.receive_json()
+        assert ev_vid["type"] == "item_added" and ev_vid["item"]["id"] == vid_id
 
     # Thumb & file served only to desktop secret
     assert client.get(f"/media/thumb/{item_id}?s=desktop-secret-xyz").status_code == 200
     assert client.get(f"/media/thumb/{item_id}?s=wrong").status_code == 403
     assert client.get(f"/media/file/{item_id}?s=desktop-secret-xyz").content == png_bytes
+    assert client.get(f"/media/file/{vid_id}?s=desktop-secret-xyz").content == payload
 
     # HEIC upload: lossless .heic saved on disk, thumbnail decoded, /media/preview transcoded to JPEG
     heif_file = pillow_heif.from_pillow(Image.new("RGB", (80, 60), (220, 80, 40)))
@@ -277,36 +338,7 @@ def test_server_auth_isolation_heic_preview_and_upload_flow(tmp_path: Path) -> N
     with Image.open(io.BytesIO(prev_resp.content)) as decoded_prev:
         assert decoded_prev.size == (80, 60)
 
-    # Chunked upload via HTTP endpoints + out-of-bounds rejection + abort
-    payload = b"ABCDEF" * 100
-    init_r = client.post(
-        "/api/mobile/chunk/init?t=mobile-secret-123",
-        json={"filename": "vid.mp4", "size": len(payload), "total_chunks": 2, "content_type": "video/mp4"},
-    )
-    uid = init_r.json()["upload_id"]
-    assert client.post(
-        "/api/mobile/chunk/part?t=mobile-secret-123",
-        data={"upload_id": uid, "index": "5"},
-        files={"chunk": ("bad", b"123", "application/octet-stream")},
-    ).status_code == 400
-    assert client.post(
-        "/api/mobile/chunk/part?t=mobile-secret-123",
-        data={"upload_id": uid, "index": "0"},
-        files={"chunk": ("p0", payload[:300], "application/octet-stream")},
-    ).status_code == 200
-    assert client.post(
-        "/api/mobile/chunk/part?t=mobile-secret-123",
-        data={"upload_id": uid, "index": "1"},
-        files={"chunk": ("p1", payload[300:], "application/octet-stream")},
-    ).status_code == 200
-    comp_r = client.post(
-        "/api/mobile/chunk/complete?t=mobile-secret-123",
-        json={"upload_id": uid},
-    )
-    assert comp_r.status_code == 200
-    vid_id = comp_r.json()["item_id"]
-    assert client.get(f"/media/file/{vid_id}?s=desktop-secret-xyz").content == payload
-
+    # Chunk abort test
     abort_init = client.post(
         "/api/mobile/chunk/init?t=mobile-secret-123",
         json={"filename": "cancel.mp4", "size": 100, "total_chunks": 1, "content_type": "video/mp4"},

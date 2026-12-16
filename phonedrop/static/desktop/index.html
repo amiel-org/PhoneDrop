@@ -58,6 +58,10 @@
           <input type="checkbox" id="autoCopyTextChk" checked />
           <span>收到手机文字自动写入电脑剪贴板</span>
         </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="autoCopyImageChk" />
+          <span>收到手机照片自动写入电脑剪贴板</span>
+        </label>
       </section>
     </aside>
 
@@ -76,6 +80,7 @@
       </header>
 
       <div class="feed-scroll" id="feedContainer">
+        <div class="live-transfers hidden" id="liveTransfers"></div>
         <div class="empty-state" id="emptyState">
           <div class="empty-icon">📷</div>
           <h2>等待手机传图或拍照</h2>
@@ -89,11 +94,16 @@
   <div class="modal-backdrop hidden" id="previewModal">
     <div class="modal-card">
       <div class="modal-header">
-        <span id="modalTitle">预览</span>
+        <div class="modal-title-wrap">
+          <span id="modalTitle" class="modal-title-text">预览</span>
+          <span id="modalMeta" class="modal-meta-hint"></span>
+        </div>
         <div class="modal-actions">
-          <button class="btn-primary btn-sm" id="modalCopyBtn">复制</button>
+          <button class="btn-secondary btn-sm" id="modalPrevBtn" title="上一项 (←)">‹</button>
+          <button class="btn-secondary btn-sm" id="modalNextBtn" title="下一项 (→)">›</button>
+          <button class="btn-primary btn-sm" id="modalCopyBtn" title="复制 (Ctrl+C)">复制</button>
           <button class="btn-secondary btn-sm" id="modalLocateBtn">打开位置</button>
-          <button class="btn-ghost btn-sm" id="modalCloseBtn">关闭</button>
+          <button class="btn-ghost btn-sm" id="modalCloseBtn" title="关闭 (Esc)">关闭</button>
         </div>
       </div>
       <div class="modal-body" id="modalBody"></div>

@@ -9,15 +9,28 @@ import time
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
-import win32clipboard
-import win32con
 from PIL import Image, ImageOps
+
+try:
+    import win32clipboard
+    import win32con
+except ImportError:  # pragma: no cover - allows non-Windows test runs
+    win32clipboard = None  # type: ignore[assignment]
+    win32con = None  # type: ignore[assignment]
+
+from .storage import register_heif_support
 
 T = TypeVar("T")
 
 
+def _require_win32() -> None:
+    if win32clipboard is None or win32con is None:
+        raise RuntimeError("Windows clipboard APIs are only available on Windows")
+
+
 def _with_clipboard(fn: Callable[[], T], retries: int = 5, delay_s: float = 0.04) -> T:
     """Open Windows clipboard with brief retry backoff against transient clipboard locks."""
+    _require_win32()
     last_err: Optional[Exception] = None
     for attempt in range(retries):
         try:
@@ -41,11 +54,12 @@ def copy_text_to_clipboard(text: str) -> None:
 
 
 def copy_image_to_clipboard(file_path: str | Path) -> None:
-    """Copy image as CF_DIB (orientation-corrected) for instant Ctrl+V pasting into PPT/WeChat."""
+    """Copy image as CF_DIB (orientation-corrected, HEIC-capable) for Ctrl+V pasting."""
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {path}")
 
+    register_heif_support()
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im)
         if im.mode in ("RGBA", "LA", "P"):

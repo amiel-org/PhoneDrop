@@ -6,6 +6,7 @@ python -m PyInstaller `
   --windowed `
   --name "PhoneDrop" `
   --add-data "phonedrop\static;phonedrop\static" `
+  --collect-all "pillow_heif" `
   --hidden-import "uvicorn.logging" `
   --hidden-import "uvicorn.loops.auto" `
   --hidden-import "uvicorn.protocols.http.auto" `

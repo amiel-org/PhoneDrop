@@ -236,7 +236,7 @@ function openModal(item) {
 
   if (item.kind === "image") {
     const img = document.createElement("img");
-    img.src = `/media/file/${item.id}?s=${encodeURIComponent(SECRET)}`;
+    img.src = `/media/preview/${item.id}?s=${encodeURIComponent(SECRET)}`;
     el.modalBody.appendChild(img);
   } else if (item.kind === "video") {
     const video = document.createElement("video");
@@ -262,16 +262,47 @@ function closeModal() {
   state.modalItem = null;
 }
 
+async function syncDesktopState() {
+  const data = await api("/api/desktop/state");
+  el.pcNameLabel.textContent = `电脑：${data.pc_name || "Windows"} · 无损快传`;
+  el.saveDirLabel.textContent = data.save_dir || "";
+  el.autoCopyTextChk.checked = Boolean(data.auto_copy_text);
+  state.items = data.items || [];
+  renderNetwork(data);
+  renderFeed();
+}
+
+let wsHasConnected = false;
+let wsReconnectDelay = 1500;
+let wsPingTimer = null;
+
 function connectWs() {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${window.location.host}/ws/desktop?s=${encodeURIComponent(SECRET)}`);
 
   ws.onopen = () => {
+    const isReconnect = wsHasConnected;
+    wsHasConnected = true;
+    wsReconnectDelay = 1500;
     el.wsBadge.textContent = "实时在线";
     el.wsBadge.classList.add("live");
+
+    clearInterval(wsPingTimer);
+    wsPingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send("ping");
+      }
+    }, 25000);
+
+    if (isReconnect) {
+      syncDesktopState().catch(() => {});
+    }
   };
   ws.onmessage = (evt) => {
     const msg = JSON.parse(evt.data);
+    if (msg.type === "pong") {
+      return;
+    }
     if (msg.type === "item_added" && msg.item) {
       state.items = [msg.item, ...state.items.filter((x) => x.id !== msg.item.id)];
       renderFeed(msg.item.id);
@@ -290,21 +321,19 @@ function connectWs() {
     }
   };
   ws.onclose = () => {
+    clearInterval(wsPingTimer);
+    wsPingTimer = null;
     el.wsBadge.textContent = "重连中";
     el.wsBadge.classList.remove("live");
-    setTimeout(connectWs, 1500);
+    const delay = wsReconnectDelay;
+    wsReconnectDelay = Math.min(10000, Math.round(wsReconnectDelay * 1.6));
+    setTimeout(connectWs, delay);
   };
 }
 
 async function init() {
   try {
-    const data = await api("/api/desktop/state");
-    el.pcNameLabel.textContent = `电脑：${data.pc_name || "Windows"} · 无损快传`;
-    el.saveDirLabel.textContent = data.save_dir || "";
-    el.autoCopyTextChk.checked = Boolean(data.auto_copy_text);
-    state.items = data.items || [];
-    renderNetwork(data);
-    renderFeed();
+    await syncDesktopState();
     connectWs();
   } catch (err) {
     showToast(`初始化失败：${err.message}`);

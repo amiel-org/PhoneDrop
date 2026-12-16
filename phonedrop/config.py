@@ -5,12 +5,49 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
 APP_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = APP_ROOT / "data"
+
+
+def get_resource_root() -> Path:
+    """Return read-only application resource root (supports PyInstaller frozen bundles)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        return Path(meipass)
+    return APP_ROOT
+
+
+def get_static_dir() -> Path:
+    """Return path to bundled desktop/mobile static assets."""
+    return get_resource_root() / "phonedrop" / "static"
+
+
+def get_data_dir() -> Path:
+    """Return writable data directory for config, history, thumbnails, and staging.
+
+    Priority:
+    1. Explicit ``PHONEDROP_DATA_DIR`` environment variable.
+    2. When running as a PyInstaller frozen executable: ``%LOCALAPPDATA%/PhoneDrop``
+       (or ``~/.phonedrop`` on non-Windows platforms) so data is never lost inside
+       ``_internal`` or blocked by read-only installation directories.
+    3. When running from source: ``<repo>/data`` for backward compatibility.
+    """
+    override = os.environ.get("PHONEDROP_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    if getattr(sys, "frozen", False):
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+        if local_app_data:
+            return Path(local_app_data) / "PhoneDrop"
+        return Path.home() / ".phonedrop"
+    return APP_ROOT / "data"
+
+
+DATA_DIR = get_data_dir()
 THUMBS_DIR = DATA_DIR / "thumbs"
 STAGING_DIR = DATA_DIR / "staging"
 CONFIG_PATH = DATA_DIR / "config.json"

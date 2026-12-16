@@ -12,17 +12,17 @@ from typing import Any, Callable, Optional
 
 import anyio
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import clipboard_win
-from .config import AppConfig, APP_ROOT, CONFIG_PATH, THUMBS_DIR, save_config
+from .config import AppConfig, CONFIG_PATH, get_static_dir, save_config
 from .network import discover_lan_interfaces, pick_default_interface
 from .qrcode_gen import generate_qr
-from .storage import DropItem, StorageManager
+from .storage import BROWSER_UNSUPPORTED_IMAGE_EXTS, DropItem, StorageManager, render_preview_jpeg
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = get_static_dir()
 MOBILE_DIR = STATIC_DIR / "mobile"
 DESKTOP_DIR = STATIC_DIR / "desktop"
 CHUNK_SIZE_BYTES = 4 * 1024 * 1024  # 4 MiB chunks for reliable large video transfers
@@ -36,6 +36,10 @@ class ChunkInitRequest(BaseModel):
 
 
 class ChunkCompleteRequest(BaseModel):
+    upload_id: str
+
+
+class ChunkAbortRequest(BaseModel):
     upload_id: str
 
 
@@ -267,6 +271,19 @@ def create_app(state: ServerState) -> FastAPI:
             await chunk.close()
         return {"ok": True, "index": index}
 
+    @app.post("/api/mobile/chunk/abort")
+    async def mobile_chunk_abort(
+        body: ChunkAbortRequest,
+        request: Request,
+        t: Optional[str] = Query(default=None),
+    ) -> dict[str, Any]:
+        _verify_mobile(request, state, t)
+        try:
+            removed = await anyio.to_thread.run_sync(state.storage.abort_chunked_upload, body.upload_id)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        return {"ok": True, "removed": removed}
+
     @app.post("/api/mobile/chunk/complete")
     async def mobile_chunk_complete(
         body: ChunkCompleteRequest,
@@ -457,6 +474,28 @@ def create_app(state: ServerState) -> FastAPI:
             raise HTTPException(status_code=404, detail="Thumbnail file missing")
         return FileResponse(thumb_path, media_type="image/jpeg")
 
+    @app.get("/media/preview/{item_id}", response_model=None)
+    async def media_preview(
+        item_id: str,
+        request: Request,
+        s: Optional[str] = Query(default=None),
+    ) -> Response:
+        """Serve browser-viewable image preview (transcoding HEIC/HEIF/TIFF to JPEG on the fly)."""
+        _verify_desktop(request, state, s)
+        item = state.storage.get_item(item_id)
+        if not item or not item.saved_path:
+            raise HTTPException(status_code=404, detail="File not found")
+        file_path = Path(item.saved_path)
+        if not file_path.exists():
+            raise HTTPException(status_code=404, detail="File missing on disk")
+        if item.kind == "image" and file_path.suffix.lower() in BROWSER_UNSUPPORTED_IMAGE_EXTS:
+            try:
+                jpeg_bytes = await anyio.to_thread.run_sync(render_preview_jpeg, file_path)
+            except Exception as err:
+                raise HTTPException(status_code=500, detail=f"Preview transcode failed: {err}")
+            return Response(content=jpeg_bytes, media_type="image/jpeg")
+        return FileResponse(file_path, media_type=item.mime_type)
+
     @app.get("/media/file/{item_id}", response_model=None)
     async def media_file(
         item_id: str,
@@ -484,7 +523,9 @@ def create_app(state: ServerState) -> FastAPI:
         state.ws_clients.add(websocket)
         try:
             while True:
-                await websocket.receive_text()
+                msg = await websocket.receive_text()
+                if msg == "ping":
+                    await websocket.send_json({"type": "pong"})
         except WebSocketDisconnect:
             state.ws_clients.discard(websocket)
         except Exception:
